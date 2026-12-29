@@ -179,3 +179,13 @@ AI_RATE_LIMIT_MAX_REQUESTS = int(os.environ.get('AI_RATE_LIMIT_MAX_REQUESTS', '1
 AI_RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get('AI_RATE_LIMIT_WINDOW_SECONDS', '60'))
 AI_DAILY_MAX_REQUESTS = int(os.environ.get('AI_DAILY_MAX_REQUESTS', '100'))
 AI_QUERY_CACHE_SECONDS = int(os.environ.get('AI_QUERY_CACHE_SECONDS', '600'))
+
+# Production HTTPS & Cookie Security (active on Render when DEBUG=False)
+CSRF_TRUSTED_ORIGINS = ['https://devblog-app-vhtq.onrender.com']
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+if not DEBUG and os.environ.get('RENDER'):
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SECURE_SSL_REDIRECT = True
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
