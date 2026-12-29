@@ -18,7 +18,7 @@ from django.contrib.auth.views import LoginView
 from django.contrib import messages
 from django.db.models import Count, Q
 from django.core.cache import cache
-from django.http import JsonResponse
+from django.http import HttpResponse, JsonResponse
 
 from .models import Post
 from .forms import PostForm, CommentForm, UserRegistrationForm, UserProfileForm
@@ -352,3 +352,8 @@ def ask_ai_view(request):
 
     result = ask_devblog(query)
     return JsonResponse(result)
+
+
+def health_check_view(request):
+    """Lightweight keep-alive endpoint with zero database or AI calls."""
+    return HttpResponse('ok', content_type='text/plain')

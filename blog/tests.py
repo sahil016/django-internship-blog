@@ -34,6 +34,13 @@ class BlogTests(TestCase):
         self.assertContains(response, 'Test Post Title')
         self.assertTemplateUsed(response, 'blog/post_list.html')
 
+    def test_health_check_endpoint(self):
+        """Test that /health/ returns 200 ok with zero database queries"""
+        with self.assertNumQueries(0):
+            response = self.client.get(reverse('health_check'))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.content, b'ok')
+
     def test_post_list_keyword_and_tag_filter(self):
         """Test that post_list filters by ?q= keyword and ?tag= tag"""
         Post.objects.create(

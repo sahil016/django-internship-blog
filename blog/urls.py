@@ -16,5 +16,6 @@ urlpatterns = [
     path('profile/edit/', views.profile_edit_view, name='profile_edit'),
     path('post/<int:pk>/edit/', views.post_edit_view, name='post_edit'),
     path('ask/', views.ask_ai_view, name='ask_ai'),
+    path('health/', views.health_check_view, name='health_check'),
 
 ]
