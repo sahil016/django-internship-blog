@@ -20,12 +20,21 @@ DEBUG = os.environ.get('DEBUG', 'False') == 'True'
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv(BASE_DIR / '.env')
+except ImportError:
+    pass
+
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-v9iu665dansqd$n%kgxqi!ozxcz*(-$_crm#50+4_e@&9*l%2o'
+SECRET_KEY = os.environ.get(
+    'SECRET_KEY',
+    'django-insecure-dev-fallback-key-change-in-production'
+)
 
 
 ALLOWED_HOSTS = ['devblog-app-vhtq.onrender.com', 'localhost', '127.0.0.1']
@@ -160,3 +169,13 @@ if DEBUG:
         INTERNAL_IPS = ['127.0.0.1']
     except ImportError:
         pass
+
+# Gemini AI Configuration
+GEMINI_API_KEY = os.environ.get('GEMINI_API_KEY', '')
+GEMINI_CHAT_MODEL = os.environ.get('GEMINI_CHAT_MODEL', 'gemini-3.5-flash-lite')
+GEMINI_EMBEDDING_MODEL = os.environ.get('GEMINI_EMBEDDING_MODEL', 'gemini-embedding-001')
+AI_SIMILARITY_THRESHOLD = float(os.environ.get('AI_SIMILARITY_THRESHOLD', '0.35'))
+AI_RATE_LIMIT_MAX_REQUESTS = int(os.environ.get('AI_RATE_LIMIT_MAX_REQUESTS', '10'))
+AI_RATE_LIMIT_WINDOW_SECONDS = int(os.environ.get('AI_RATE_LIMIT_WINDOW_SECONDS', '60'))
+AI_DAILY_MAX_REQUESTS = int(os.environ.get('AI_DAILY_MAX_REQUESTS', '100'))
+AI_QUERY_CACHE_SECONDS = int(os.environ.get('AI_QUERY_CACHE_SECONDS', '600'))

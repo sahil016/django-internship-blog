@@ -8,6 +8,10 @@ class Post(models.Model):
     title = models.CharField(max_length=200)
     content = models.TextField()
     author = models.ForeignKey(User, on_delete=models.CASCADE, related_name='posts')
+    summary = models.TextField(blank=True, default='')
+    tags = models.JSONField(default=list, blank=True)
+    embedding = models.JSONField(null=True, blank=True)
+    content_hash = models.CharField(max_length=64, blank=True, default='')
     created_at = models.DateTimeField(default=timezone.now)
     updated_at = models.DateTimeField(auto_now=True)
 

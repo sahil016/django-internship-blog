@@ -9,16 +9,20 @@ Author: Blog Development Team
 Last Updated: 2024
 """
 
-from django.db import connection
+import json
+
+from django.conf import settings
 from django.shortcuts import render, get_object_or_404, redirect
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import LoginView
 from django.contrib import messages
-from django.db.models import Count
+from django.db.models import Count, Q
 from django.core.cache import cache
+from django.http import JsonResponse
 
 from .models import Post
 from .forms import PostForm, CommentForm, UserRegistrationForm, UserProfileForm
+from .services.ai_service import sync_post_ai_data, find_related_posts, ask_devblog
 
 
 # =====================================================================
@@ -26,88 +30,81 @@ from .forms import PostForm, CommentForm, UserRegistrationForm, UserProfileForm
 # =====================================================================
 
 def post_list_view(request):
-    posts = (Post.objects
-             .select_related('author')
-             .prefetch_related('comments')
-             .annotate(comment_count=Count('comments'))
-             .order_by('-created_at'))
-    return render(request, 'blog/post_list.html', {'posts': posts})
+    query = request.GET.get('q', '').strip()
+    tag = request.GET.get('tag', '').strip().lower()
+
+    posts = (
+        Post.objects
+        .select_related('author')
+        .prefetch_related('comments')
+        .annotate(comment_count=Count('comments'))
+        .order_by('-created_at')
+    )
+
+    if query:
+        posts = posts.filter(
+            Q(title__icontains=query)
+            | Q(content__icontains=query)
+            | Q(summary__icontains=query)
+            | Q(author__username__icontains=query)
+        )
+
+    if tag:
+        posts = [p for p in posts if tag in [str(t).lower() for t in (p.tags or [])]]
+
+    return render(request, 'blog/post_list.html', {
+        'posts': posts,
+        'query': query,
+        'active_tag': tag,
+    })
 
 
 def post_detail_view(request, pk):
-    """
-    Display the details of a specific blog post.
-    
-    Note: This view currently has a bug - it renders the post_list template instead
-    of a post_detail template. The function should be fixed to render individual
-    post details with full comments and discussion.
-    
-    Args:
-        request (HttpRequest): The HTTP request object
-        pk (int): Primary key of the post to display
-        
-    Returns:
-        HttpResponse: Rendered template with post details
-        
-    TODO: Fix template name to 'blog/post_detail.html' and modify view logic
-    """
-    posts = Post.objects.select_related('author').prefetch_related('comments').annotate(
-        comment_count=Count('comments')
-    ).order_by('-created_at')
-    
-    return render(request, 'blog/post_list.html', {'posts': posts})
+    """Display a single blog post, its comments, and AI-matched related posts."""
+    post = get_object_or_404(Post.objects.select_related('author'), pk=pk)
+    comments = post.comments.order_by('-created_at')
+
+    if request.method == 'POST':
+        comment_form = CommentForm(request.POST)
+        if comment_form.is_valid():
+            comment = comment_form.save(commit=False)
+            comment.post = post
+            comment.save()
+            messages.success(request, 'Comment posted!')
+            return redirect('post_detail', pk=post.pk)
+    else:
+        comment_form = CommentForm()
+
+    related_posts = find_related_posts(post, limit=3)
+
+    return render(request, 'blog/post_detail.html', {
+        'post': post,
+        'comments': comments,
+        'comment_form': comment_form,
+        'related_posts': related_posts,
+    })
 
 
 # =====================================================================
 # POST CREATION AND EDITING VIEWS
 # =====================================================================
 
+@login_required
 def post_create_view(request):
-    """
-    Handle creation of new blog posts.
-    
-    Supports both GET (display form) and POST (process form) requests.
-    Automatically assigns the current authenticated user as the post author.
-    Falls back to the first user if the request is anonymous (not recommended for production).
-    
-    Workflow:
-        1. GET request: Display empty PostForm
-        2. POST request: Validate form, save post with current user as author
-        3. Success: Redirect to post list with success message
-        
-    Security Note:
-        The fallback to User.objects.first() for unauthenticated users is a security
-        risk and should be restricted with @login_required decorator in production.
-    
-    Args:
-        request (HttpRequest): The HTTP request object
-        
-    Returns:
-        HttpResponse: Rendered form template or redirect to post_list on success
-    """
+    """Handle creation of new blog posts and generate AI metadata/embeddings."""
     if request.method == 'POST':
         form = PostForm(request.POST)
         if form.is_valid():
-            # Save form data without committing to database
             new_post = form.save(commit=False)
-            
-            # Assign author based on authentication status
-            if request.user.is_authenticated:
-                new_post.author = request.user
-            else:
-                # SECURITY WARNING: This fallback is unsafe for production
-                # Consider adding @login_required decorator instead
-                from django.contrib.auth.models import User
-                new_post.author = User.objects.first()
-            
-            # Commit the post to the database
+            new_post.author = request.user
+            sync_post_ai_data(new_post)
             new_post.save()
+            cache.delete(f'user_{request.user.id}_post_count')
             messages.success(request, 'Article published successfully!')
             return redirect('post_list')
     else:
-        # Initialize an empty form for GET requests
         form = PostForm()
-    
+
     return render(request, 'blog/post_form.html', {'form': form})
 
 
@@ -147,8 +144,9 @@ def post_edit_view(request, pk):
         # Bind form to POST data and post instance for update
         form = PostForm(request.POST, instance=post)
         if form.is_valid():
-            # Save the updated post
-            form.save()
+            updated_post = form.save(commit=False)
+            sync_post_ai_data(updated_post)
+            updated_post.save()
             messages.success(request, 'Article updated successfully!')
             return redirect('post_detail', pk=post.pk)
     else:
@@ -307,3 +305,50 @@ def profile_edit_view(request):
         form = UserProfileForm(instance=request.user)
     
     return render(request, 'blog/profile_edit.html', {'form': form})
+
+
+# =====================================================================
+# AI / RAG SEARCH VIEW
+# =====================================================================
+
+def _get_client_ip(request) -> str:
+    """Extract client IP address for per-IP rate limiting."""
+    forwarded = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if forwarded:
+        return forwarded.split(',')[0].strip()
+    return request.META.get('REMOTE_ADDR', 'unknown')
+
+
+def ask_ai_view(request):
+    """Handle 'Ask DevBlog' RAG queries with rate limiting and JSON responses."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'Method not allowed.'}, status=405)
+
+    client_ip = _get_client_ip(request)
+    rate_key = f'ai_rate_limit:{client_ip}'
+    max_requests = getattr(settings, 'AI_RATE_LIMIT_MAX_REQUESTS', 10)
+    window = getattr(settings, 'AI_RATE_LIMIT_WINDOW_SECONDS', 60)
+
+    current_count = cache.get(rate_key, 0)
+    if current_count >= max_requests:
+        return JsonResponse(
+            {'error': 'Too many AI requests. Please wait a minute and try again.'},
+            status=429,
+        )
+    cache.set(rate_key, current_count + 1, window)
+
+    query = ''
+    if request.content_type and 'application/json' in request.content_type:
+        try:
+            payload = json.loads(request.body.decode('utf-8'))
+            query = str(payload.get('query', '')).strip()
+        except (ValueError, UnicodeDecodeError):
+            return JsonResponse({'error': 'Invalid JSON payload.'}, status=400)
+    else:
+        query = request.POST.get('query', '').strip()
+
+    if not query:
+        return JsonResponse({'error': 'Please enter a question.'}, status=400)
+
+    result = ask_devblog(query)
+    return JsonResponse(result)

@@ -5,6 +5,10 @@ __pycache__/
 *.pyo
 *.pyd
 db.sqlite3
+staticfiles/
+
+# Environment variables
+.env
 
 # OS generated files
 .DS_Store
